@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Drift Racing: Multiplayer Edition</title>
+    <!-- PeerJS für Multiplayer ohne Server -->
+    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #1a1a1a; font-family: 'Segoe UI', sans-serif; color: white; touch-action: none; }
+        canvas { display: block; }
+
+        /* UI Layer */
+        .ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: flex; flex-direction: column; }
+        
+        /* HUD */
+        #hud { padding: 20px; display: flex; justify-content: space-between; font-size: 24px; font-weight: bold; text-shadow: 2px 2px 0 #000; z-index: 5; }
+        .hud-box { background: rgba(0,0,0,0.5); padding: 5px 15px; border-radius: 8px; border-left: 5px solid #ff3b3b; }
+
+        /* Menüs */
+        .menu-screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: auto; z-index: 100; backdrop-filter: blur(5px); }
+        .hidden { display: none !important; }
+
+        h1 { font-size: 50px; color: #ffeb3b; text-transform: uppercase; font-style: italic; margin: 0 0 20px 0; text-shadow: 0 0 20px rgba(255, 235, 59, 0.5); }
+        h2 { margin-top: 0; color: #ccc; }
+
+        input[type="text"] { padding: 10px; font-size: 18px; width: 250px; text-align: center; margin-bottom: 10px; border-radius: 5px; border: none; }
+        
+        button {
+            background: linear-gradient(45deg, #ff3b3b, #d32f2f); color: white; border: none; padding: 15px 50px;
+            font-size: 22px; margin: 10px; cursor: pointer; border-radius: 5px; font-weight: bold; text-transform: uppercase;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5); transition: 0.2s; clip-path: polygon(10% 0, 100% 0, 100% 80%, 90% 100%, 0 100%, 0 20%);
+        }
+        button:hover { transform: scale(1.05); filter: brightness(1.1); }
+        button:active { transform: scale(0.95); }
+        button.secondary { background: linear-gradient(45deg, #555, #333); }
+
+        /* F1 Countdown Lights */
+        #countdown-container {
+            position: absolute; top: 20%; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 15px; padding: 20px; background: #111; border-radius: 10px; border: 2px solid #444; z-index: 50;
+        }
+        .light-col { display: flex; flex-direction: column; gap: 5px; }
+        .light { width: 40px; height: 40px; background: #333; border-radius: 50%; box-shadow: inset 0 0 10px #000; transition: 0.1s; }
+        .light.red { background: #ff0000; box-shadow: 0 0 20px #ff0000; }
+        .light.off { background: #333; }
+
+        /* Touch Controls */
+        #touch-controls { pointer-events: auto; position: absolute; bottom: 20px; width: 100%; display: none; }
+        .t-row { display: flex; justify-content: space-between; padding: 0 30px; }
+        .t-btn { width: 90px; height: 90px; background: rgba(255,255,255,0.15); border: 2px solid rgba(255,255,255,0.4); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 30px; user-select: none; backdrop-filter: blur(2px); }
+        .t-btn:active { background: rgba(255,255,255,0.4); }
+
+        #lobby-status { font-family: monospace; color: #00ffcc; margin-top: 10px; font-size: 16px; }
+        #copy-btn { padding: 5px 10px; font-size: 14px; margin-left: 10px; background: #444; }
+    </style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+
+<!-- HUD -->
+<div class="ui-layer">
+    <div id="countdown-container" class="hidden">
+        <!-- 5 Lights Columns -->
+        <div class="light-col"><div class="light" id="l1"></div></div>
+        <div class="light-col"><div class="light" id="l2"></div></div>
+        <div class="light-col"><div class="light" id="l3"></div></div>
+        <div class="light-col"><div class="light" id="l4"></div></div>
+        <div class="light-col"><div class="light" id="l5"></div></div>
+    </div>
+
+    <div id="hud" class="hidden">
+        <div class="hud-box" id="posText">POS 1/4</div>
+        <div class="hud-box" id="timeText">00:00.00</div>
+        <div class="hud-box" id="lapText">RUNDE 1/3</div>
+    </div>
+
+    <div id="touch-controls">
+        <div class="t-row">
+            <div style="display:flex; gap:15px;">
+                <div class="t-btn" id="btn-left">◄</div>
+                <div class="t-btn" id="btn-right">►</div>
+            </div>
+            <div style="display:flex; gap:15px;">
+                <div class="t-btn" id="btn-brake">S</div>
+                <div class="t-btn" id="btn-gas">▲</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Hauptmenü -->
+<div id="mainMenu" class="menu-screen">
+    <h1>Drift Racing <span style="font-size:20px; color:white;">MP</span></h1>
+    <button onclick="startSinglePlayer()">Einzelspieler</button>
+    <button class="secondary" onclick="showMultiplayerMenu()">Multiplayer (Online)</button>
+    <button class="secondary" onclick="showOptions()">Optionen</button>
+</div>
+
+<!-- Multiplayer Menü -->
+<div id="mpMenu" class="menu-screen hidden">
+    <h1>Multiplayer Lobby</h1>
+    <div style="background:#222; padding:30px; border-radius:10px; text-align:center;">
+        <h2>HOSTEN</h2>
+        <p>Dein Code: <span id="my-peer-id" style="color:#00ffcc">Lädt...</span> <button id="copy-btn" onclick="copyId()">Kopieren</button></p>
+        <div id="host-msg" style="height:30px; color:#aaa;">Warte auf Gegner...</div>
+        <hr style="border-color:#444; margin: 20px 0;">
+        <h2>BEITRETEN</h2>
+        <input type="text" id="remote-id-input" placeholder="Code des Hosts eingeben">
+        <br>
+        <button onclick="joinGame()">Beitreten</button>
+    </div>
+    <button class="secondary" onclick="backToMain()">Zurück</button>
+</div>
+
+<!-- Game Over -->
+<div id="gameOverScreen" class="menu-screen hidden">
+    <h1 id="resultTitle">ZIEL!</h1>
+    <p id="resultDetails" style="font-size:24px;">Platz 1</p>
+    <button onclick="location.reload()">Zurück zum Menü</button>
+</div>
+
+<script>
+/** 
+ * GLOBALE EINSTELLUNGEN 
+ */
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d', { alpha: false }); // Performance Boost
+
+let gameState = 'MENU'; // MENU, LOBBY, COUNTDOWN, RACING, FINISHED
+let isHost = true;
+let isMultiplayer = false;
+let peer = null;
+let conn = null;
+
+// Screen Handling
+function resize() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Input
+const keys = { ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false };
+
+/**
+ * SPIEL LOGIK & PHYSIK
+ */
+const trackPoints = [
+    {x: 200, y: 300}, {x: 600, y: 300}, {x: 1000, y: 200}, {x: 1400, y: 400}, 
+    {x: 1400, y: 900}, {x: 1000, y: 1100}, {x: 600, y: 1100}, {x: 200, y: 800}
+];
+
+// Bäume generieren (einmalig)
+const trees = [];
+for(let i=0; i<40; i++) {
+    trees.push({
+        x: Math.random() * 3000 - 500,
+        y: Math.random() * 2000 - 500,
+        size: 30 + Math.random() * 40
+    });
+}
+
+class Car {
+    constructor(x, y, color, type) { // type: 'player', 'remote', 'bot'
+        this.x = x; this.y = y;
+        this.color = color;
+        this.type = type;
+        this.angle = 0;
+        this.speed = 0;
+        
+        // Physik Stats
+        this.maxSpeed = 13;
+        this.accel = 0.2;
+        this.turnSpeed = 0.07;
+        this.friction = 0.96;
+        this.driftFactor = 0.94;
+        
+        this.vx = 0; this.vy = 0;
+        this.lap = 1;
+        this.totalLaps = 3;
+        this.nextCheckpoint = 1;
+        this.finished = false;
+        this.skidMarks = [];
+        this.rank = 0;
+    }
+
+    update(inputObj) {
+        if (this.finished) {
+            this.speed *= 0.9;
+            this.x += this.vx; this.y += this.vy;
+            return;
+        }
+
+        // Steuerung (Nur anwenden wenn es "mein" Auto ist oder der Host die KI berechnet)
+        let gas = false, brake = false, left = false, right = false;
+
+        if (this.type === 'player' && gameState === 'RACING') {
+            gas = keys.ArrowUp; brake = keys.ArrowDown;
+            left = keys.ArrowLeft; right = keys.ArrowRight;
+        } else if (this.type === 'remote' && inputObj) {
+            // Im Multiplayer kommen hier die Inputs des Gegners rein (Host berechnet)
+            gas = inputObj.u; brake = inputObj.d;
+            left = inputObj.l; right = inputObj.r;
+        } else if (this.type === 'bot' && gameState === 'RACING') {
+            this.handleBot();
+            return; // Bot hat eigene Update Logik
+        }
+
+        if (gas) this.speed = this.accel;
+        if (brake) this.speed = -this.accel * 0.6;
+        if (!gas && !brake) this.speed = 0;
+
+        // Physik
+        this.vx += Math.cos(this.angle) * this.speed;
+        this.vy += Math.sin(this.angle) * this.speed;
+
+        // Reibung & Drift
+        this.vx *= this.friction;
+        this.vy *= this.friction;
+
+        // Lenken (Nur wenn bewegung)
+        const vel = Math.hypot(this.vx, this.vy);
+        if (vel > 0.5) {
+            const dir = (this.speed >= 0) ? 1 : -1;
+            if (left) this.angle -= this.turnSpeed * dir;
+            if (right) this.angle += this.turnSpeed * dir;
+        }
+
+        this.x += this.vx;
+        this.y += this.vy;
+
+        // Bremsspuren bei Drift
+        const moveAngle = Math.atan2(this.vy, this.vx);
+        let driftAngle = Math.abs(this.angle - moveAngle);
+        if(driftAngle > Math.PI) driftAngle -= Math.PI*2;
+        
+        if (vel > 4 && Math.abs(driftAngle) > 0.4) {
+            this.skidMarks.push({x:this.x, y:this.y, a:0.3});
+        }
+
+        // Offroad Check
+        if (!isOnTrack(this.x, this.y)) {
+            this.vx *= 0.9; this.vy *= 0.9;
+        }
+
+        this.checkLap();
+    }
+
+    handleBot() {
+        // Simple KI: Zum nächsten Wegpunkt fahren
+        const tx = trackPoints[this.nextCheckpoint % trackPoints.length].x;
+        const ty = trackPoints[this.nextCheckpoint % trackPoints.length].y;
+        
+        const dx = tx - this.x;
+        const dy = ty - this.y;
+        const dist = Math.hypot(dx, dy);
+        
+        const targetAngle = Math.atan2(dy, dx);
+        let diff = targetAngle - this.angle;
+        while(diff < -Math.PI) diff += Math.PI*2;
+        while(diff > Math.PI) diff -= Math.PI*2;
+
+        this.angle += Math.sign(diff) * Math.min(Math.abs(diff), this.turnSpeed * 0.8);
+        
+        this.speed = this.accel * 0.95; // Bot etwas langsamer
+        if (Math.abs(diff) > 0.8) this.speed *= 0.5; // Bremsen in Kurven
+
+        this.vx += Math.cos(this.angle) * this.speed;
+        this.vy += Math.sin(this.angle) * this.speed;
+        this.vx *= this.friction; this.vy *= this.friction;
+        this.x += this.vx; this.y += this.vy;
+
+        if (dist < 200) {
+            this.nextCheckpoint++;
+            // Check lap Logic
+            if (this.nextCheckpoint >= trackPoints.length + 1) { // Runde fertig (simpel)
+                this.nextCheckpoint = 1;
+                this.lap++;
+                if(this.lap > this.totalLaps) this.finished = true;
+            }
+        }
+    }
+
+    checkLap() {
+        // Checkpoint System für Player/Remote
+        const tx = trackPoints[this.nextCheckpoint % trackPoints.length].x;
+        const ty = trackPoints[this.nextCheckpoint % trackPoints.length].y;
+        if (Math.hypot(this.x - tx, this.y - ty) < 200) {
+            this.nextCheckpoint++;
+            if (this.nextCheckpoint > trackPoints.length) {
+                this.nextCheckpoint = 1;
+                this.lap++;
+                if (this.lap > this.totalLaps) {
+                    this.finished = true;
+                    if (this.type === 'player') endGame(true);
+                }
+            }
+        }
+    }
+}
+
+let cars = [];
+let playerCar;
+let remoteCar; // Auto des Gegners (wenn MP)
+let camera = {x:0, y:0};
+let remoteInput = {u:false, d:false, l:false, r:false}; // Input vom Gegner
+
+function initGame(mpMode) {
+    cars = [];
+    isMultiplayer = mpMode;
+    
+    // Positionen berechnen (Grid Aufstellung)
+    const startX = trackPoints[0].x;
+    const startY = trackPoints[0].y;
+
+    // Spieler 1
+    playerCar = new Car(startX - 50, startY + 20, '#00ccff', 'player');
+    cars.push(playerCar);
+
+    // Spieler 2 (Bot oder Remote)
+    if (isMultiplayer) {
+        remoteCar = new Car(startX - 50, startY - 20, '#ff3b3b', isHost ? 'remote' : 'player'); // Wenn ich Client bin, bin ich P2, aber lokal gesehen "Player"
+        // Logik Switch:
+        if (!isHost) {
+            // Ich bin Client. Mein Auto ist playerCar, aber es muss an Position 2 starten
+            playerCar.x = startX - 50; playerCar.y = startY - 20;
+            playerCar.color = '#ff3b3b';
+            
+            // Das Remote Auto ist der Host (Position 1)
+            remoteCar = new Car(startX - 50, startY + 20, '#00ccff', 'remote');
+            cars = [remoteCar, playerCar]; // Host zuerst im Array
+        } else {
+            cars.push(remoteCar);
+        }
+    } else {
+        // Singleplayer Bots
+        cars.push(new Car(startX - 50, startY - 20, '#ff3b3b', 'bot'));
+        cars.push(new Car(startX - 100, startY + 20, '#3bff6c', 'bot'));
+        cars.push(new Car(startX - 100, startY - 20, '#e03bff', 'bot'));
+    }
+}
+
+/**
+ * GRAFIK ENGINE
+ */
+function isOnTrack(x, y) {
+    // Einfache Distanzprüfung zu Liniensegmenten
+    const width = 180;
+    for(let i=0; i<trackPoints.length; i++) {
+        const p1 = trackPoints[i];
+        const p2 = trackPoints[(i+1)%trackPoints.length];
+        
+        // Punkt-zu-Linie Distanz
+        const l2 = (p1.x-p2.x)**2 + (p1.y-p2.y)**2;
+        let t = ((x-p1.x)*(p2.x-p1.x) + (y-p1.y)*(p2.y-p1.y)) / l2;
+        t = Math.max(0, Math.min(1, t));
+        const px = p1.x + t*(p2.x-p1.x);
+        const py = p1.y + t*(p2.y-p1.y);
+        
+        if (Math.hypot(x-px, y-py) < width/2) return true;
+    }
+    return false;
+}
+
+function drawTrack() {
+    // 1. Gras/Hintergrund Details
+    trees.forEach(t => {
+        ctx.fillStyle = "#143316";
+        ctx.beginPath(); ctx.arc(t.x - 10, t.y + 10, t.size, 0, Math.PI*2); ctx.fill(); // Schatten
+        ctx.fillStyle = "#2d6b2f";
+        ctx.beginPath(); ctx.arc(t.x, t.y, t.size, 0, Math.PI*2); ctx.fill(); // Baum
+        ctx.fillStyle = "#388c3b";
+        ctx.beginPath(); ctx.arc(t.x-5, t.y-5, t.size*0.7, 0, Math.PI*2); ctx.fill(); // Highlight
+    });
+
+    // 2. Curbs (Rot-Weiß)
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.lineWidth = 210; 
+    ctx.strokeStyle = '#c00'; // Rot
+    ctx.beginPath();
+    ctx.moveTo(trackPoints[0].x, trackPoints[0].y);
+    trackPoints.forEach(p => ctx.lineTo(p.x, p.y));
+    ctx.closePath(); ctx.stroke();
+    
+    ctx.lineWidth = 210; 
+    ctx.setLineDash([30, 30]);
+    ctx.strokeStyle = '#fff'; // Weiß
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 3. Asphalt
+    ctx.lineWidth = 180;
+    ctx.strokeStyle = '#333';
+    ctx.stroke();
+
+    // 4. Start Linie (Grid)
+    ctx.save();
+    ctx.translate(trackPoints[0].x, trackPoints[0].y);
+    ctx.rotate(Math.PI/2);
+    ctx.fillStyle = "white";
+    for(let i=-80; i<80; i+=20) {
+        if((i/20)%2==0) ctx.fillRect(i, -10, 20, 10);
+        else { ctx.fillStyle="black"; ctx.fillRect(i, -10, 20, 10); ctx.fillStyle="white"; }
+    }
+    ctx.restore();
+}
+
+function drawCars() {
+    cars.forEach(c => {
+        // Skidmarks
+        c.skidMarks.forEach((s, i) => {
+            ctx.fillStyle = `rgba(0,0,0,${s.a})`;
+            ctx.fillRect(s.x-2, s.y-2, 5, 5);
+            s.a -= 0.01;
+            if(s.a<=0) c.skidMarks.splice(i,1);
+        });
+
+        ctx.save();
+        ctx.translate(c.x, c.y);
+        ctx.rotate(c.angle);
+        
+        // Auto Body
+        ctx.shadowBlur = 10; ctx.shadowColor = 'rgba(0,0,0,0.5)';
+        ctx.fillStyle = c.color;
+        ctx.fillRect(-22, -11, 44, 22);
+        ctx.shadowBlur = 0;
+
+        // Details (Scheibe, Spoiler)
+        ctx.fillStyle = "#111";
+        ctx.fillRect(-5, -9, 14, 18); // Fenster
+        ctx.fillStyle = c.color; // Spoiler
+        ctx.fillRect(-22, -12, 5, 24);
+
+        // Lichter
+        ctx.fillStyle = "yellow"; // Scheinwerfer
+        ctx.fillRect(18, -10, 4, 4); ctx.fillRect(18, 6, 4, 4);
+        
+        if (c.speed < 0 || (c.type=='player' && keys.ArrowDown)) {
+            ctx.fillStyle = "red"; ctx.shadowBlur = 10; ctx.shadowColor = "red";
+        } else { ctx.fillStyle = "#500"; ctx.shadowBlur = 0; }
+        ctx.fillRect(-22, -10, 2, 4); ctx.fillRect(-22, 6, 2, 4); // Rücklichter
+
+        ctx.restore();
+
+        // Namen über Auto
+        ctx.fillStyle = "white"; ctx.font = "12px Arial"; ctx.textAlign = "center";
+        ctx.fillText(c.type === 'player' ? "YOU" : (c.type === 'bot' ? "BOT" : "P2"), c.x, c.y - 30);
+    });
+}
+
+function gameLoop() {
+    // 1. Logik Update
+    if (isHost && (gameState === 'RACING' || gameState === 'COUNTDOWN')) {
+        // Host berechnet Physik für alle
+        cars.forEach(c => c.update(c.type === 'remote' ? remoteInput : null));
+        
+        // Daten an Gast senden (Positionen)
+        if (isMultiplayer && conn && conn.open) {
+            const data = cars.map(c => ({x:Math.round(c.x), y:Math.round(c.y), a:c.angle}));
+            conn.send({type: 'update', cars: data, state: gameState});
+        }
+    } else if (!isHost && isMultiplayer) {
+        // Gast: Sendet Inputs an Host
+        if (conn && conn.open) {
+            conn.send({
+                u: keys.ArrowUp, d: keys.ArrowDown, l: keys.ArrowLeft, r: keys.ArrowRight
+            });
+        }
+        // Physik wird überschrieben durch Netzwerk-Daten (siehe conn.on('data'))
+        // Hier nur lokale Kamera Interpolation
+        if (playerCar) {
+             // Client Logic für HUD
+        }
+    }
+
+    // Kamera
+    if (playerCar) {
+        camera.x += (playerCar.x - canvas.width/2 - camera.x) * 0.1;
+        camera.y += (playerCar.y - canvas.height/2 - camera.y) * 0.1;
+    }
+
+    // HUD Update
+    if (playerCar) {
+        document.getElementById('lapText').innerText = `RUNDE ${Math.min(playerCar.lap, playerCar.totalLaps)}/${playerCar.totalLaps}`;
+        // Ranking (Simpel)
+        let rank = cars.filter(c => (c.lap > playerCar.lap) || (c.lap == playerCar.lap && c.nextCheckpoint > playerCar.nextCheckpoint)).length + 1;
+        document.getElementById('posText').innerText = `POS ${rank}/${cars.length}`;
+    }
+
+    // 2. Zeichnen
+    ctx.fillStyle = "#204a22"; // Dunkles Gras
+    ctx.fillRect(0,0, canvas.width, canvas.height);
+
+    ctx.save();
+    ctx.translate(-camera.x, -camera.y);
+    
+    drawTrack();
+    drawCars();
+    
+    ctx.restore();
+
+    requestAnimationFrame(gameLoop);
+}
+
+/**
+ * F1 COUNTDOWN SYSTEM
+ */
+function startCountdown() {
+    document.getElementById('mpMenu').classList.add('hidden');
+    document.getElementById('hud').classList.remove('hidden');
+    document.getElementById('countdown-container').classList.remove('hidden');
+    
+    gameState = 'COUNTDOWN';
+    let count = 0;
+    
+    // Reset Lights
+    for(let i=1;i<=5;i++) document.getElementById('l'+i).classList.remove('red');
+
+    let interval = setInterval(() => {
+        count++;
+        if (count <= 5) {
+            document.getElementById('l'+count).classList.add('red');
+        } else {
+            clearInterval(interval);
+            setTimeout(() => {
+                // LIGHTS OUT
+                for(let i=1;i<=5;i++) document.getElementById('l'+i).classList.remove('red');
+                gameState = 'RACING';
+                setTimeout(() => {
+                    document.getElementById('countdown-container').classList.add('hidden');
+                }, 2000);
+            }, Math.random() * 1000 + 500); // Zufällige Verzögerung wie in F1
+        }
+    }, 1000);
+}
+
+/**
+ * MULTIPLAYER (PeerJS)
+ */
+function showMultiplayerMenu() {
+    document.getElementById('mainMenu').classList.add('hidden');
+    document.getElementById('mpMenu').classList.remove('hidden');
+    initPeer();
+}
+
+function initPeer() {
+    if (peer) return;
+    // Zufällige ID generieren (4 Zeichen)
+    const myId = Math.random().toString(36).substr(2, 4).toUpperCase();
+    peer = new Peer(myId);
+
+    peer.on('open', (id) => {
+        document.getElementById('my-peer-id').innerText = id;
+    });
+
+    peer.on('connection', (c) => {
+        // Host empfängt Verbindung
+        if (conn) { c.close(); return; } // Nur 1 Gegner
+        conn = c;
+        isHost = true;
+        document.getElementById('host-msg').innerText = "Spieler verbunden! Starte...";
+        document.getElementById('host-msg').style.color = "#00ffcc";
+        
+        setupConnection();
+        setTimeout(() => {
+            initGame(true);
+            conn.send({type: 'start'}); // Signal an Gast
+            startCountdown();
+            gameLoop();
+        }, 1000);
+    });
+}
+
+function joinGame() {
+    const hostId = document.getElementById('remote-id-input').value.toUpperCase();
+    if (!hostId) return;
+    
+    conn = peer.connect(hostId);
+    isHost = false;
+    setupConnection();
+    
+    document.getElementById('host-msg').innerText = "Verbinde...";
+}
+
+function setupConnection() {
+    conn.on('data', (data) => {
+        if (isHost) {
+            // Empfange Inputs vom Gast
+            remoteInput = data; 
+        } else {
+            // Empfange Spielstatus vom Host
+            if (data.type === 'start') {
+                initGame(true);
+                startCountdown();
+                gameLoop();
+            } else if (data.type === 'update') {
+                // Update Autos Positionen (Interpolation könnte hier hin)
+                if(cars.length > 0 && data.cars.length > 0) {
+                    cars.forEach((c, i) => {
+                        if(data.cars[i]) {
+                            c.x = data.cars[i].x;
+                            c.y = data.cars[i].y;
+                            c.angle = data.cars[i].a;
+                        }
+                    });
+                }
+                if (data.state === 'RACING') gameState = 'RACING';
+            }
+        }
+    });
+}
+
+function copyId() {
+    navigator.clipboard.writeText(document.getElementById('my-peer-id').innerText);
+    alert("Code kopiert!");
+}
+
+/**
+ * GAME CONTROL
+ */
+function startSinglePlayer() {
+    document.getElementById('mainMenu').classList.add('hidden');
+    initGame(false); // Kein MP
+    startCountdown();
+    gameLoop();
+}
+
+function endGame(win) {
+    gameState = 'FINISHED';
+    document.getElementById('hud').classList.add('hidden');
+    document.getElementById('gameOverScreen').classList.remove('hidden');
+    const title = document.getElementById('resultTitle');
+    title.innerText = win ? "GEWONNEN!" : "VERLOREN";
+    title.style.color = win ? "#3bff6c" : "#ff3b3b";
+}
+
+function backToMain() {
+    document.getElementById('mpMenu').classList.add('hidden');
+    document.getElementById('mainMenu').classList.remove('hidden');
+}
+
+function showOptions() { alert("Optionen: Musik an/aus, Steuerung..."); }
+
+// INPUTS
+window.addEventListener('keydown', e => { if(keys.hasOwnProperty(e.key)) keys[e.key] = true; });
+window.addEventListener('keyup', e => { if(keys.hasOwnProperty(e.key)) keys[e.key] = false; });
+
+// Touch
+if('ontouchstart' in window) {
+    document.getElementById('touch-controls').style.display = 'block';
+    const bindTouch = (id, key) => {
+        const el = document.getElementById(id);
+        el.addEventListener('touchstart', (e)=>{ e.preventDefault(); keys[key]=true; });
+        el.addEventListener('touchend', (e)=>{ e.preventDefault(); keys[key]=false; });
+    };
+    bindTouch('btn-gas', 'ArrowUp'); bindTouch('btn-brake', 'ArrowDown');
+    bindTouch('btn-left', 'ArrowLeft'); bindTouch('btn-right', 'ArrowRight');
+}
+</script>
+</body>
+</html>
